@@ -1,0 +1,429 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ User & Authentication ============
+
+enum Role {
+  EMPLOYEE
+  HR
+  MANAGER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  ON_LEAVE
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+model User {
+  id                String      @id @default(uuid())
+  email             String      @unique
+  passwordHash      String
+  role              Role        @default(EMPLOYEE)
+  status            UserStatus  @default(ACTIVE)
+  
+  // Profile
+  firstName         String
+  lastName          String
+  phoneNumber       String?
+  dateOfBirth       DateTime?
+  gender            String?
+  profilePicture    String?
+  
+  // Employment
+  employeeId        String      @unique
+  department        String?
+  designation       String?
+  dateOfJoining     DateTime?
+  reportingManagerId String?
+  
+  // RBAC & Permissions
+  permissions       String?     // Granular permissions JSON string
+  
+  // Timestamps
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  lastLoginAt       DateTime?
+  
+  // Relations
+  reportingManager  User?       @relation("ManagerEmployee", fields: [reportingManagerId], references: [id])
+  subordinates      User[]      @relation("ManagerEmployee")
+  
+  documents         Document[]
+  leaves            Leave[]
+  payrolls          Payroll[]
+  attendances       Attendance[]
+  performances      Performance[]
+  learnings         Learning[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  assignedGoals     Goal[]      @relation("AssignedGoals")
+  createdGoals      Goal[]      @relation("CreatedGoals")
+  
+  @@index([email])
+  @@index([employeeId])
+  @@index([role])
+  @@index([department])
+}
+
+// ============ Document Management ============
+
+enum DocumentType {
+  RESUME
+  ID_PROOF
+  ADDRESS_PROOF
+  EDUCATION
+  EXPERIENCE
+  CONTRACT
+  POLICY
+  OTHER
+}
+
+model Document {
+  id            String        @id @default(uuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type          DocumentType
+  name          String
+  fileUrl       String        // S3 URL
+  fileSize      Int
+  mimeType      String
+  
+  // Metadata
+  uploadedAt    DateTime      @default(now())
+  expiresAt     DateTime?
+  isVerified    Boolean       @default(false)
+  verifiedBy    String?
+  verifiedAt    DateTime?
+  
+  // Compliance
+  isEncrypted   Boolean       @default(true)
+  retentionUntil DateTime?
+  
+  @@index([userId])
+  @@index([type])
+}
+
+// ============ Recruitment & Hiring ============
+
+enum ApplicationStatus {
+  APPLIED
+  SCREENING
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  INTERVIEWED
+  OFFERED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+model JobPosting {
+  id                String      @id @default(uuid())
+  title             String
+  department        String
+  location          String
+  employmentType    String      // Full-time, Part-time, Contract
+  description       String
+  requirements      String
+  
+  status            String      @default("OPEN") // OPEN, CLOSED, ON_HOLD
+  postedAt          DateTime    @default(now())
+  closedAt          DateTime?
+  
+  applications      Application[]
+  
+  @@index([status])
+}
+
+model Application {
+  id                String            @id @default(uuid())
+  jobId             String
+  job               JobPosting        @relation(fields: [jobId], references: [id])
+  
+  candidateName     String
+  candidateEmail    String
+  candidatePhone    String
+  resumeUrl         String
+  coverLetter       String?
+  
+  status            ApplicationStatus @default(APPLIED)
+  appliedAt         DateTime          @default(now())
+  
+  // AI Screening Results
+  aiScore           Float?
+  aiAnalysis        String?             // { skills_match: 0.85, experience_match: 0.7, ... }
+  
+  interviews        Interview[]
+  
+  @@index([jobId])
+  @@index([status])
+  @@index([candidateEmail])
+}
+
+model Interview {
+  id                String      @id @default(uuid())
+  applicationId     String
+  application       Application @relation(fields: [applicationId], references: [id])
+  
+  scheduledAt       DateTime
+  duration          Int         // minutes
+  interviewerIds    String      // Comma-separated user IDs or JSON
+  meetingLink       String?
+  
+  status            String      @default("SCHEDULED") // SCHEDULED, COMPLETED, CANCELLED
+  feedback          String?     // JSON string for SQLite compatibility
+  rating            Float?
+  
+  @@index([applicationId])
+}
+
+// ============ Attendance & Leave ============
+
+enum LeaveType {
+  SICK
+  CASUAL
+  EARNED
+  MATERNITY
+  PATERNITY
+  UNPAID
+  COMPENSATORY
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model Leave {
+  id            String        @id @default(uuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id])
+  
+  type          LeaveType
+  startDate     DateTime
+  endDate       DateTime
+  days          Float
+  reason        String
+  
+  status        LeaveStatus   @default(PENDING)
+  appliedAt     DateTime      @default(now())
+  
+  approvedBy    String?
+  approvedAt    DateTime?
+  rejectionReason String?
+  
+  @@index([userId])
+  @@index([status])
+  @@index([startDate])
+}
+
+model Attendance {
+  id            String      @id @default(uuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  
+  date          DateTime
+  checkIn       DateTime?
+  checkOut      DateTime?
+  hoursWorked   Float?
+  
+  status        String      @default("PRESENT") // PRESENT, ABSENT, HALF_DAY, LEAVE, HOLIDAY
+  location      String?     // Office, Remote, Field
+  
+  createdAt     DateTime    @default(now())
+  
+  @@unique([userId, date])
+  @@index([userId])
+  @@index([date])
+}
+
+// ============ Payroll ============
+
+model Payroll {
+  id                String      @id @default(uuid())
+  userId            String
+  user              User        @relation(fields: [userId], references: [id])
+  
+  month             Int
+  year              Int
+  
+  basicSalary       Float
+  allowances        String        // { hra: 5000, transport: 2000, ... }
+  deductions        String        // { tax: 3000, pf: 2000, ... }
+  
+  grossSalary       Float
+  netSalary         Float
+  
+  status            String      @default("DRAFT") // DRAFT, PROCESSED, PAID
+  processedAt       DateTime?
+  paidAt            DateTime?
+  
+  payslipUrl        String?
+  
+  @@unique([userId, month, year])
+  @@index([userId])
+  @@index([status])
+}
+
+// ============ Performance & Goals ============
+
+model Performance {
+  id                String      @id @default(uuid())
+  userId            String
+  user              User        @relation(fields: [userId], references: [id])
+  
+  reviewPeriod      String      // Q1 2025, Annual 2024, etc.
+  rating            Float
+  feedback          String
+  goals             String        // Array of goals with completion status
+  
+  reviewedBy        String
+  reviewedAt        DateTime
+  
+  // AI Sentiment Analysis
+  sentimentScore    Float?
+  sentimentAnalysis String?
+  
+  @@index([userId])
+}
+
+// ============ Goal Management ============
+
+model Goal {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  status      GoalStatus @default(NOT_STARTED)
+  dueDate     DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  
+  // Relations
+  user        User       @relation("AssignedGoals", fields: [userId], references: [id])
+  userId      String
+  manager     User       @relation("CreatedGoals", fields: [managerId], references: [id])
+  managerId   String
+  
+  @@index([userId])
+  @@index([managerId])
+  @@index([status])
+}
+
+// ============ Learning & Development ============
+
+enum CourseStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  EXPIRED
+}
+
+model Learning {
+  id                String        @id @default(uuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  
+  courseName        String
+  courseUrl         String
+  provider          String?
+  
+  status            CourseStatus  @default(NOT_STARTED)
+  progress          Float         @default(0)
+  
+  enrolledAt        DateTime      @default(now())
+  completedAt       DateTime?
+  certificateUrl    String?
+  
+  @@index([userId])
+  @@index([status])
+}
+
+// ============ Notifications ============
+
+model Notification {
+  id            String      @id @default(uuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  
+  type          String      // LEAVE_APPROVED, PAYROLL_GENERATED, etc.
+  title         String
+  message       String
+  link          String?
+  
+  isRead        Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  
+  @@index([userId])
+  @@index([isRead])
+}
+
+// ============ Compliance & Audit ============
+
+model AuditLog {
+  id            String      @id @default(uuid())
+  userId        String?
+  user          User?       @relation(fields: [userId], references: [id])
+  
+  action        String      // USER_LOGIN, DATA_ACCESS, DOCUMENT_DOWNLOAD, etc.
+  resource      String      // users, documents, payroll, etc.
+  resourceId    String?
+  
+  ipAddress     String?
+  userAgent     String?
+  metadata      String?
+  
+  timestamp     DateTime    @default(now())
+  
+  @@index([userId])
+  @@index([action])
+  @@index([timestamp])
+}
+
+// ============ Consent & Data Privacy ============
+
+model Consent {
+  id            String      @id @default(uuid())
+  userId        String
+  
+  type          String      // DATA_PROCESSING, MARKETING, ANALYTICS, etc.
+  granted       Boolean
+  grantedAt     DateTime    @default(now())
+  revokedAt     DateTime?
+  
+  @@index([userId])
+}
+
+// ============ System Configuration ============
+
+model SystemConfig {
+  id            String      @id @default(uuid())
+  key           String      @unique
+  value         Json
+  description   String?
+  
+  updatedAt     DateTime    @updatedAt
+  updatedBy     String?
+  
+  @@index([key])
+}
