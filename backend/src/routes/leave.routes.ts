@@ -128,7 +128,7 @@ router.get("/pending-approvals", authorize("MANAGER", "HR", "ADMIN"), async (req
       orderBy: { appliedAt: "asc" },
     });
 
-    res.json({ success: true, data: leaves });
+    res.json({ leaves });
   } catch (error) {
     next(error);
   }

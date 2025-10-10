@@ -11,6 +11,10 @@ import userRoutes from "./routes/user.routes";
 import leaveRoutes from "./routes/leave.routes";
 import notificationRoutes from "./routes/notification.routes";
 import goalRoutes from "./routes/goal.routes";
+import attendanceRoutes from "./routes/attendance.routes";
+import documentRoutes from "./routes/document.routes";
+import payrollRoutes from "./routes/payroll.routes";
+import learningRoutes from "./routes/learning.routes";
 import { initializeSocket } from "./socket";
 
 dotenv.config();
@@ -50,6 +54,13 @@ app.use("/api/users", userRoutes);
 app.use("/api/leaves", leaveRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/goals", goalRoutes);
+app.use("/api/attendance", attendanceRoutes);
+app.use("/api/documents", documentRoutes);
+app.use("/api/payroll", payrollRoutes);
+app.use("/api/learning", learningRoutes);
+
+// Serve uploaded files
+app.use("/uploads", express.static("uploads"));
 
 // 404 handler
 app.use((req, res) => {
